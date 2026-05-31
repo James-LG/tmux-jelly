@@ -319,6 +319,13 @@ impl Default for Keymap {
                 },
                 PickerAction::MoveToLineEnd,
             ),
+            (
+                Key {
+                    code: KeyCode::Char('x'),
+                    modifiers: KeyModifiers::CONTROL,
+                },
+                PickerAction::KillSelected,
+            ),
         ]))
     }
 }
@@ -363,4 +370,6 @@ pub enum PickerAction {
     MoveToLineStart,
     #[serde(rename = "move_to_line_end")]
     MoveToLineEnd,
+    #[serde(rename = "kill_selected")]
+    KillSelected,
 }

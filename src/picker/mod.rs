@@ -10,10 +10,10 @@ use nucleo::{
 use preview::PreviewWidget;
 use ratatui::{
     layout::{self, Constraint, Direction, Layout},
-    style::{Style, Stylize},
+    style::{Color, Style, Stylize},
     text::{Line, Span},
     widgets::{
-        block::Position, Block, Borders, HighlightSpacing, List, ListDirection, ListItem,
+        block::Position, Block, Borders, Clear, HighlightSpacing, List, ListDirection, ListItem,
         ListState, Paragraph,
     },
     DefaultTerminal, Frame,
@@ -53,6 +53,12 @@ pub struct Picker<'a> {
     input_position: InputPosition,
     tmux: &'a Tmux,
     active_sessions: Option<std::collections::HashSet<String>>,
+
+    items: Vec<String>,
+    kill_enabled: bool,
+    current_attached: Option<String>,
+    confirm_kill: Option<String>,
+    status_message: Option<String>,
 }
 
 impl<'a> Picker<'a> {
@@ -88,7 +94,18 @@ impl<'a> Picker<'a> {
             input_position,
             tmux,
             active_sessions: None,
+            items: list.to_vec(),
+            kill_enabled: false,
+            current_attached: None,
+            confirm_kill: None,
+            status_message: None,
         }
+    }
+
+    pub fn enable_session_kill(mut self, current_attached: Option<String>) -> Self {
+        self.kill_enabled = true;
+        self.current_attached = current_attached;
+        self
     }
 
     pub fn set_colors(mut self, colors: Option<&'a PickerColorConfig>) -> Self {
@@ -125,6 +142,22 @@ impl<'a> Picker<'a> {
 
             if let Event::Key(key) = event::read().map_err(|e| TmsError::TuiError(e.to_string()))? {
                 if key.kind == KeyEventKind::Press {
+                    // Any key press clears a transient status flash.
+                    self.status_message = None;
+
+                    // While a kill confirmation is pending, intercept keys before
+                    // the normal keymap so typing 'y' doesn't fall through to the filter.
+                    if self.confirm_kill.is_some() {
+                        let target = self.confirm_kill.take().unwrap();
+                        if matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y')) {
+                            self.perform_kill(&target);
+                            if self.items.is_empty() {
+                                return Ok(None);
+                            }
+                        }
+                        continue;
+                    }
+
                     match self.keymap.0.get(&key.into()) {
                         Some(PickerAction::Cancel) => return Ok(None),
                         Some(PickerAction::Confirm) => {
@@ -143,6 +176,7 @@ impl<'a> Picker<'a> {
                         Some(PickerAction::CursorRight) => self.move_cursor_right(),
                         Some(PickerAction::MoveToLineStart) => self.move_to_start(),
                         Some(PickerAction::MoveToLineEnd) => self.move_to_end(),
+                        Some(PickerAction::KillSelected) => self.start_kill_confirmation(),
                         Some(PickerAction::Noop) => {}
                         None => {
                             if let KeyCode::Char(c) = key.code {
@@ -251,6 +285,19 @@ impl<'a> Picker<'a> {
             PickerColorConfig::default_colors()
         };
 
+        let title = match &self.status_message {
+            Some(msg) => format!(
+                "{}/{}  {}",
+                snapshot.matched_item_count(),
+                snapshot.item_count(),
+                msg
+            ),
+            None => format!(
+                "{}/{}",
+                snapshot.matched_item_count(),
+                snapshot.item_count()
+            ),
+        };
         let table = List::new(matches)
             .highlight_style(colors.highlight_style())
             .direction(list_direction)
@@ -262,11 +309,7 @@ impl<'a> Picker<'a> {
                     .border_style(Style::default().fg(colors.border_color()))
                     .title_style(Style::default().fg(colors.info_color()))
                     .title_position(title_position)
-                    .title(format!(
-                        "{}/{}",
-                        snapshot.matched_item_count(),
-                        snapshot.item_count()
-                    )),
+                    .title(title),
             );
         f.render_stateful_widget(table, layout[list_index], &mut self.selection);
 
@@ -287,6 +330,32 @@ impl<'a> Picker<'a> {
                 preview_direction,
             );
             f.render_widget(preview, preview_split[preview_pane]);
+        }
+
+        if let Some(ref name) = self.confirm_kill {
+            let msg = format!(" Kill session '{name}'? (y/N) ");
+            let picker_area = preview_split[picker_pane];
+            let w = u16::try_from(msg.chars().count())
+                .unwrap_or(picker_area.width)
+                .saturating_add(2)
+                .min(picker_area.width);
+            let h = 3u16.min(picker_area.height);
+            let x = picker_area.x + picker_area.width.saturating_sub(w) / 2;
+            let y = picker_area.y + picker_area.height.saturating_sub(h) / 2;
+            let rect = layout::Rect {
+                x,
+                y,
+                width: w,
+                height: h,
+            };
+            let block = Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Red))
+                .title_style(Style::default().fg(Color::Red).bold())
+                .title("Confirm");
+            let para = Paragraph::new(msg).block(block);
+            f.render_widget(Clear, rect);
+            f.render_widget(para, rect);
         }
     }
 
@@ -487,6 +556,57 @@ impl<'a> Picker<'a> {
 
     fn move_to_end(&mut self) {
         self.cursor_pos = u16::try_from(self.filter.len()).unwrap_or_default();
+    }
+
+    fn start_kill_confirmation(&mut self) {
+        if !self.kill_enabled {
+            return;
+        }
+        if let Some(selected) = self.get_selected() {
+            self.confirm_kill = Some(selected.to_owned());
+        }
+    }
+
+    fn perform_kill(&mut self, target: &str) {
+        if self.current_attached.as_deref() == Some(target) {
+            let fallback = self.items.iter().find(|s| s.as_str() != target).cloned();
+            if let Some(other) = fallback {
+                self.tmux.switch_client(&other.replace('.', "_"));
+                self.current_attached = Some(other);
+            }
+            // No fallback: this is the last session. Killing it will tear down
+            // the tmux server and drop the user back to their shell.
+        }
+
+        let output = self.tmux.kill_session(target);
+        if !output.status.success() {
+            self.status_message = Some(format!("Failed to kill '{target}'"));
+            return;
+        }
+
+        self.items.retain(|s| s != target);
+        self.rebuild_matcher();
+        self.status_message = Some(format!("Killed session '{target}'"));
+    }
+
+    fn rebuild_matcher(&mut self) {
+        let new_matcher = Nucleo::new(nucleo::Config::DEFAULT, Arc::new(request_redraw), None, 1);
+        let injector = new_matcher.injector();
+        for s in &self.items {
+            let owned = s.to_owned();
+            injector.push(owned.clone(), move |_, dst| dst[0] = owned.clone().into());
+        }
+        self.matcher = new_matcher;
+        if !self.filter.is_empty() {
+            self.matcher.pattern.reparse(
+                0,
+                self.filter.as_str(),
+                CaseMatching::Smart,
+                Normalization::Smart,
+                false,
+            );
+        }
+        self.selection.select(None);
     }
 }
 

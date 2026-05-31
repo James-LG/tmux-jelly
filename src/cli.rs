@@ -13,7 +13,7 @@ use crate::{
     dirty_paths::DirtyUtf8Path,
     execute_command, get_single_selection,
     marks::{marks_command, MarksCommand},
-    picker::Preview,
+    picker::{Picker, Preview},
     repos::RepoProvider,
     session::{create_sessions, SessionContainer},
     tmux::Tmux,
@@ -363,9 +363,24 @@ fn switch_command(config: Config, tmux: &Tmux) -> Result<()> {
             .collect::<Vec<String>>();
     }
 
-    if let Some(target_session) =
-        get_single_selection(&sessions, Some(Preview::SessionPane), &config, tmux)?
-    {
+    let mut current_attached = tmux.display_message("'#S'");
+    current_attached.retain(|x| x != '\'' && x != '\n');
+
+    let mut picker = Picker::new(
+        &sessions,
+        Some(Preview::SessionPane),
+        config.shortcuts.as_ref(),
+        config.input_position.unwrap_or_default(),
+        tmux,
+    )
+    .set_colors(config.picker_colors.as_ref())
+    .enable_session_kill(if current_attached.is_empty() {
+        None
+    } else {
+        Some(current_attached)
+    });
+
+    if let Some(target_session) = picker.run()? {
         tmux.switch_client(&target_session.replace('.', "_"));
     }
 
