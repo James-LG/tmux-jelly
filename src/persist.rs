@@ -182,6 +182,81 @@ fn load_saved_session(session_name: &str) -> Option<SavedSession> {
     serde_json::from_str(&data).ok()
 }
 
+// ---------------------------------------------------------------------------
+// Save-file management (used by `jelly saves` subcommands)
+// ---------------------------------------------------------------------------
+
+/// Names of every saved session, taken from each file's `name` field so callers
+/// see the original session name rather than the `path_safe`'d filename.
+pub fn list_saved_sessions() -> Vec<String> {
+    sessions_dir()
+        .as_deref()
+        .map(list_saved_sessions_in)
+        .unwrap_or_default()
+}
+
+/// Delete the save file for `session_name`. Returns `true` when a file was removed.
+pub fn remove_saved_session(session_name: &str) -> bool {
+    sessions_dir()
+        .as_deref()
+        .map(|dir| remove_saved_session_in(dir, session_name))
+        .unwrap_or(false)
+}
+
+/// Delete every save file. Returns how many files were removed.
+pub fn clear_saved_sessions() -> usize {
+    sessions_dir()
+        .as_deref()
+        .map(clear_saved_sessions_in)
+        .unwrap_or(0)
+}
+
+fn list_saved_sessions_in(dir: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().extension().and_then(|e| e.to_str()) == Some("json"))
+        .filter_map(|entry| {
+            let path = entry.path();
+            // Fall back to the file stem if the JSON is unreadable, so a corrupt
+            // file still shows up in `list` (and can be cleared by name).
+            let from_json = fs::read_to_string(&path)
+                .ok()
+                .and_then(|data| serde_json::from_str::<SavedSession>(&data).ok())
+                .map(|s| s.name);
+            from_json.or_else(|| {
+                path.file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_string())
+            })
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+fn remove_saved_session_in(dir: &Path, session_name: &str) -> bool {
+    fs::remove_file(dir.join(format!("{}.json", path_safe(session_name)))).is_ok()
+}
+
+fn clear_saved_sessions_in(dir: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) == Some("json")
+            && fs::remove_file(&path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// Recreate `saved` as a detached tmux session.
 fn restore_session(saved: &SavedSession, tmux: &Tmux) {
     for (index, window) in saved.windows.iter().enumerate() {
@@ -516,6 +591,80 @@ mod tests {
             "logs",
             &["zsh".to_string(), "tail".to_string()],
         ));
+    }
+
+    fn write_save(dir: &Path, file_stem: &str, name: &str) {
+        let saved = SavedSession {
+            name: name.to_string(),
+            windows: vec![SavedWindow {
+                name: "main".to_string(),
+                automatic_rename: true,
+                layout: String::new(),
+                panes: vec!["/tmp".to_string()],
+            }],
+        };
+        fs::write(
+            dir.join(format!("{file_stem}.json")),
+            serde_json::to_string(&saved).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn list_returns_session_names_from_save_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_save(tmp.path(), "alpha", "alpha");
+        write_save(tmp.path(), "beta", "beta");
+        // A non-JSON file should be ignored.
+        fs::write(tmp.path().join("notes.txt"), "ignore me").unwrap();
+
+        let names = list_saved_sessions_in(tmp.path());
+        assert_eq!(names, vec!["alpha".to_string(), "beta".to_string()]);
+    }
+
+    #[test]
+    fn list_falls_back_to_file_stem_for_unreadable_json() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("broken.json"), "not json").unwrap();
+        let names = list_saved_sessions_in(tmp.path());
+        assert_eq!(names, vec!["broken".to_string()]);
+    }
+
+    #[test]
+    fn remove_deletes_the_matching_save_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_save(tmp.path(), "alpha", "alpha");
+        write_save(tmp.path(), "beta", "beta");
+
+        assert!(remove_saved_session_in(tmp.path(), "alpha"));
+        assert!(!tmp.path().join("alpha.json").exists());
+        assert!(tmp.path().join("beta.json").exists());
+
+        // Removing a missing save reports false rather than panicking.
+        assert!(!remove_saved_session_in(tmp.path(), "alpha"));
+    }
+
+    #[test]
+    fn remove_applies_path_safe_to_the_session_name() {
+        // Names with characters that path_safe rewrites should still match the
+        // on-disk file, otherwise users couldn't delete sessions like `repo.foo`.
+        let tmp = tempfile::tempdir().unwrap();
+        write_save(tmp.path(), "repo_foo", "repo.foo");
+        assert!(remove_saved_session_in(tmp.path(), "repo.foo"));
+        assert!(!tmp.path().join("repo_foo.json").exists());
+    }
+
+    #[test]
+    fn clear_removes_only_json_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_save(tmp.path(), "alpha", "alpha");
+        write_save(tmp.path(), "beta", "beta");
+        fs::write(tmp.path().join("notes.txt"), "keep me").unwrap();
+
+        assert_eq!(clear_saved_sessions_in(tmp.path()), 2);
+        assert!(!tmp.path().join("alpha.json").exists());
+        assert!(!tmp.path().join("beta.json").exists());
+        assert!(tmp.path().join("notes.txt").exists());
     }
 
     #[test]

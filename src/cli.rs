@@ -54,6 +54,8 @@ pub enum CliCommand {
     /// Internal: background loop that snapshots sessions on an interval
     #[command(hide = true)]
     SaveLoop,
+    /// Manage the saved-session files used by lazy restore
+    Saves(SavesCommand),
     #[command(arg_required_else_help = true)]
     /// Rename the active session and the working directory
     Rename(RenameCommand),
@@ -201,6 +203,37 @@ pub struct OpenSessionCommand {
     session: Box<str>,
 }
 
+#[derive(Debug, Args)]
+#[clap(args_conflicts_with_subcommands = true)]
+pub struct SavesCommand {
+    #[command(subcommand)]
+    cmd: SavesSubCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SavesSubCommand {
+    /// List every saved session
+    List,
+    /// Delete the save file for a specific session
+    Remove(SavesRemoveCommand),
+    /// Delete every save file
+    Clear,
+}
+
+#[derive(Debug, Args)]
+pub struct SavesRemoveCommand {
+    #[arg(add = ArgValueCandidates::new(saved_session_completion_candidates))]
+    /// Name of the saved session to remove
+    name: String,
+}
+
+fn saved_session_completion_candidates() -> Vec<CompletionCandidate> {
+    crate::persist::list_saved_sessions()
+        .iter()
+        .map(CompletionCandidate::new)
+        .collect()
+}
+
 impl Cli {
     pub fn handle_sub_commands(&self, tmux: &Tmux) -> Result<SubCommandGiven> {
         // Get the configuration from the config file
@@ -291,6 +324,11 @@ impl Cli {
 
             Some(CliCommand::Marks(args)) => {
                 marks_command(args, config, tmux)?;
+                Ok(SubCommandGiven::Yes)
+            }
+
+            Some(CliCommand::Saves(args)) => {
+                saves_subcommand(args)?;
                 Ok(SubCommandGiven::Yes)
             }
 
@@ -875,6 +913,33 @@ fn bookmark_command(args: &BookmarkCommand, mut config: Config) -> Result<()> {
 
     config.save().change_context(TmsError::ConfigError)?;
 
+    Ok(())
+}
+
+fn saves_subcommand(args: &SavesCommand) -> Result<()> {
+    match &args.cmd {
+        SavesSubCommand::List => {
+            let names = crate::persist::list_saved_sessions();
+            if names.is_empty() {
+                println!("No saved sessions");
+            } else {
+                for name in names {
+                    println!("{name}");
+                }
+            }
+        }
+        SavesSubCommand::Remove(remove) => {
+            if crate::persist::remove_saved_session(&remove.name) {
+                println!("Removed save for {}", remove.name);
+            } else {
+                println!("No save found for {}", remove.name);
+            }
+        }
+        SavesSubCommand::Clear => {
+            let removed = crate::persist::clear_saved_sessions();
+            println!("Removed {removed} save file(s)");
+        }
+    }
     Ok(())
 }
 

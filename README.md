@@ -225,6 +225,16 @@ When this option is off, behavior is unchanged.
 > inside tmux, the session you are attached to is left open so `jelly` is not
 > terminated.
 
+##### Managing saved sessions
+
+`jelly saves` inspects and clears the snapshot files under
+`~/.local/state/jelly/sessions/` without touching anything else:
+
+- `jelly saves list` — print every saved session name
+- `jelly saves remove <name>` — delete one session's save file (handy after you
+  rename or retire a project so the stale snapshot stops coming back)
+- `jelly saves clear` — delete every save file
+
 ##### Recommended: snapshot when a session closes
 
 The background helper only refreshes snapshots every `save_interval` minutes. To
