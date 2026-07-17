@@ -215,15 +215,11 @@ server does. For an extra snapshot the instant a session closes, add the
 recommended `session-closed` hook (see below).
 
 Selecting a session that is not currently running recreates it from its saved
-snapshot — just that one session — instead of starting empty. The first `jelly`
-run after a reboot additionally closes every open tmux session, giving a clean
-slate so sessions come back one at a time as you pick them.
+snapshot — just that one session — instead of starting empty. After a reboot
+the tmux server comes up empty, so every repo you pick is restored from its
+save file the first time you visit it; sessions you never pick stay dormant.
 
 When this option is off, behavior is unchanged.
-
-> Note: the post-reboot clean slate closes all sessions. If you run `jelly` from
-> inside tmux, the session you are attached to is left open so `jelly` is not
-> terminated.
 
 ##### Managing saved sessions
 

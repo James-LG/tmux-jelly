@@ -45,13 +45,13 @@ fn main() -> Result<()> {
         SubCommandGiven::No(config) => config, // continue
     };
 
-    // Snapshot live sessions so they can be restored later, then — on the first run
-    // after a reboot (when `lazy_restore` is enabled) — close all open tmux sessions
-    // so selecting one below restores just that session.
+    // Snapshot live sessions so they can be restored later. Selecting a session
+    // in the picker recreates it from its save file when it is not already live
+    // (see `session::switch_to_repo_session`), so no explicit "clean slate"
+    // step is needed after a reboot.
     if config.lazy_restore.unwrap_or(false) {
         jelly::persist::save_all_sessions(&tmux);
     }
-    jelly::persist::handle_first_run(&config, &tmux);
 
     let sessions = create_sessions(&config)?;
     let (session_strings, active_sessions) = get_session_list(&sessions, &config, &tmux);

@@ -155,8 +155,7 @@ pub struct ConfigArgs {
     worktree_sessions: Option<bool>,
     #[arg(long, value_name = "true | false", verbatim_doc_comment)]
     /// Lazy session restore
-    /// jelly snapshots live sessions; selecting one restores its saved layout. The
-    /// first run after a reboot also closes all open tmux sessions for a clean slate
+    /// jelly snapshots live sessions; selecting one restores its saved layout
     lazy_restore: Option<bool>,
     #[arg(long, value_name = "minutes")]
     /// Minutes between automatic background session snapshots (0 disables it)

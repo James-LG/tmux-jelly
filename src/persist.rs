@@ -24,9 +24,6 @@ use crate::{
     tmux::Tmux,
 };
 
-/// File under the tms state directory storing the last boot id jelly acted on.
-const BOOT_ID_FILE: &str = "boot-id";
-
 /// A saved tmux session: its windows, each with a layout and per-pane directories.
 #[derive(Debug, Serialize, Deserialize)]
 struct SavedSession {
@@ -297,72 +294,6 @@ fn usable_dir(path: &str) -> Option<&str> {
 }
 
 // ---------------------------------------------------------------------------
-// First run after a reboot
-// ---------------------------------------------------------------------------
-
-/// On the first `jelly` run after a reboot, close every open tmux session for a clean
-/// slate. Best-effort: any failure degrades gracefully to upstream behavior.
-pub fn handle_first_run(config: &Config, tmux: &Tmux) {
-    if !config.lazy_restore.unwrap_or(false) {
-        return;
-    }
-    let Some(state_dir) = jelly_state_dir() else {
-        return;
-    };
-    let Some(boot_id) = current_boot_id() else {
-        return;
-    };
-
-    let boot_id_file = state_dir.join(BOOT_ID_FILE);
-    let stored = fs::read_to_string(&boot_id_file)
-        .ok()
-        .map(|s| s.trim().to_string());
-
-    match stored {
-        // Same boot: the clean-slate step already ran this boot.
-        Some(ref s) if *s == boot_id => return,
-        // First boot jelly has ever tracked: record it but do not close anything,
-        // since we cannot tell whether a reboot actually happened.
-        None => {
-            let _ = write_state_file(&boot_id_file, &boot_id);
-            return;
-        }
-        // Stored id differs from the current one: the machine rebooted.
-        Some(_) => {}
-    }
-
-    // Record the new boot id up front so the clean slate runs at most once per boot.
-    if write_state_file(&boot_id_file, &boot_id).is_err() {
-        eprintln!("jelly: could not record boot id; skipping post-reboot clean slate");
-        return;
-    }
-    kill_all_sessions(tmux);
-}
-
-/// Close every open tmux session.
-///
-/// When jelly runs inside tmux the attached session is left alone so jelly is not
-/// terminated mid-run; every other session is closed.
-fn kill_all_sessions(tmux: &Tmux) {
-    let current = if env::var_os("TMUX").is_some() {
-        let mut name = tmux.display_message("'#S'");
-        name.retain(|c| c != '\'' && c != '\n');
-        (!name.is_empty()).then_some(name)
-    } else {
-        None
-    };
-
-    for line in tmux.list_sessions("'#S'").lines() {
-        let name: String = line.chars().filter(|c| *c != '\'').collect();
-        let name = name.trim();
-        if name.is_empty() || current.as_deref() == Some(name) {
-            continue;
-        }
-        tmux.kill_session(name);
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Background saver
 // ---------------------------------------------------------------------------
 
@@ -480,28 +411,6 @@ fn sessions_dir() -> Option<PathBuf> {
     jelly_state_dir().map(|d| d.join("sessions"))
 }
 
-/// A value that uniquely identifies the current boot.
-fn current_boot_id() -> Option<String> {
-    if let Ok(id) = fs::read_to_string("/proc/sys/kernel/random/boot_id") {
-        let id = id.trim();
-        if !id.is_empty() {
-            return Some(id.to_string());
-        }
-    }
-    if let Ok(output) = Command::new("sysctl")
-        .args(["-n", "kern.boottime"])
-        .output()
-    {
-        if output.status.success() {
-            let id = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !id.is_empty() {
-                return Some(id);
-            }
-        }
-    }
-    None
-}
-
 /// Reduce a session name to a single safe path component.
 fn path_safe(name: &str) -> String {
     name.chars()
@@ -513,13 +422,6 @@ fn path_safe(name: &str) -> String {
             }
         })
         .collect()
-}
-
-fn write_state_file(path: &Path, contents: &str) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(path, contents)
 }
 
 #[cfg(test)]
