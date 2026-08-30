@@ -1,12 +1,12 @@
 //! End-to-end tests for the `worktree_sessions` feature: real git repositories with
 //! real worktrees, discovered through `create_sessions`.
 
-use std::process::Command;
 use std::path::Path;
+use std::process::Command;
 
-use tempfile::tempdir;
 use jelly::configs::{Config, SearchDirectory};
 use jelly::session::{create_sessions, SessionContainer};
+use tempfile::tempdir;
 
 fn run_git(dir: &Path, args: &[&str]) {
     let status = Command::new("git")
@@ -29,7 +29,17 @@ fn repo_with_worktree(root: &Path) {
     run_git(&repo, &["config", "commit.gpgsign", "false"]);
     run_git(&repo, &["commit", "--allow-empty", "-m", "init", "-q"]);
     // Linked worktree at <root>/myrepo-feature checked out on branch `feature`.
-    run_git(&repo, &["worktree", "add", "-b", "feature", "../myrepo-feature", "-q"]);
+    run_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feature",
+            "../myrepo-feature",
+            "-q",
+        ],
+    );
 }
 
 fn config_for(root: &Path, worktree_sessions: Option<bool>) -> Config {
@@ -49,7 +59,10 @@ fn worktrees_become_sessions_when_enabled() {
         .expect("create_sessions should succeed");
     let list = sessions.list();
 
-    assert!(list.contains(&"myrepo".to_string()), "repo missing: {list:?}");
+    assert!(
+        list.contains(&"myrepo".to_string()),
+        "repo missing: {list:?}"
+    );
     assert!(
         list.contains(&"myrepo-feature".to_string()),
         "worktree session missing: {list:?}"
@@ -66,7 +79,10 @@ fn worktrees_are_hidden_when_disabled() {
         create_sessions(&config_for(dir.path(), None)).expect("create_sessions should succeed");
     let list = sessions.list();
 
-    assert!(list.contains(&"myrepo".to_string()), "repo missing: {list:?}");
+    assert!(
+        list.contains(&"myrepo".to_string()),
+        "repo missing: {list:?}"
+    );
     assert!(
         !list.iter().any(|s| s.starts_with("myrepo-")),
         "no worktree sessions expected when disabled: {list:?}"

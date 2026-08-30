@@ -398,7 +398,10 @@ pub fn find_repos(config: &Config) -> Result<HashMap<String, Vec<Session>>> {
             }
         }
 
-        push_repo_session(&mut repos, Session::new(session_name, SessionType::Git(repo)));
+        push_repo_session(
+            &mut repos,
+            Session::new(session_name, SessionType::Git(repo)),
+        );
         Ok(())
     })?;
     Ok(repos)

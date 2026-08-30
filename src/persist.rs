@@ -265,8 +265,8 @@ fn restore_session(saved: &SavedSession, tmux: &Tmux) {
         // process was running at save time — both `rename-window` and
         // `new-window -n` flip the per-window `automatic-rename` option to
         // `off`, which is what produces the "stuck on 0: zsh" bug.
-        let explicit_name = (!window.automatic_rename && !window.name.is_empty())
-            .then_some(window.name.as_str());
+        let explicit_name =
+            (!window.automatic_rename && !window.name.is_empty()).then_some(window.name.as_str());
 
         if index == 0 {
             tmux.new_session(Some(&saved.name), first_path);
@@ -352,7 +352,11 @@ fn claim_lock(lock: &Path) -> bool {
         let _ = fs::create_dir_all(parent);
     }
     for _ in 0..5 {
-        match fs::OpenOptions::new().write(true).create_new(true).open(lock) {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(lock)
+        {
             Ok(mut file) => {
                 let _ = write!(file, "{}", std::process::id());
                 return true;
@@ -458,8 +462,7 @@ mod tests {
     fn legacy_snapshot_without_field_defaults_to_automatic_rename() {
         // Snapshots written before the field existed shouldn't lock window
         // names on restore — they have to default to "treat as auto-rename".
-        let json =
-            r#"{"name":"proj","windows":[{"name":"zsh","layout":"","panes":["/tmp"]}]}"#;
+        let json = r#"{"name":"proj","windows":[{"name":"zsh","layout":"","panes":["/tmp"]}]}"#;
         let back: SavedSession = serde_json::from_str(json).unwrap();
         assert!(back.windows[0].automatic_rename);
     }
@@ -574,7 +577,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let lock = tmp.path().join("saver.pid");
         assert!(claim_lock(&lock), "first claim should succeed");
-        assert!(!claim_lock(&lock), "a held lock should reject a second claim");
+        assert!(
+            !claim_lock(&lock),
+            "a held lock should reject a second claim"
+        );
         // A lock left by a dead process is reclaimable.
         std::fs::write(&lock, "4294967290").unwrap();
         assert!(claim_lock(&lock), "a stale lock should be reclaimable");

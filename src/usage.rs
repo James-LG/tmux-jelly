@@ -407,10 +407,7 @@ fn render_chart(
         .collect();
 
     let chart = BarChart::default()
-        .block(
-            Block::bordered()
-                .title(format!(" Resource usage by session · {} ", metric.label())),
-        )
+        .block(Block::bordered().title(format!(" Resource usage by session · {} ", metric.label())))
         .data(BarGroup::default().bars(&bars))
         .bar_width(bar_width)
         .bar_gap(1)
@@ -514,10 +511,7 @@ fn process_row(proc: &Process, metric: Metric, session_total: f64) -> ListItem<'
             format!("{:<18}", truncate(&proc.command, 18)),
             Style::default().fg(Color::Gray),
         ),
-        Span::styled(
-            "█".repeat(filled),
-            Style::default().fg(metric.color()),
-        ),
+        Span::styled("█".repeat(filled), Style::default().fg(metric.color())),
         Span::styled(
             "░".repeat(BAR_W - filled),
             Style::default().fg(Color::DarkGray),

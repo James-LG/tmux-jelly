@@ -59,24 +59,42 @@ fn saves_and_restores_a_session() {
     tmux(
         &socket,
         &[
-            "new-session", "-d", "-s", "proj", "-x", "200", "-y", "50",
-            "-c", dir_a.to_str().unwrap(),
+            "new-session",
+            "-d",
+            "-s",
+            "proj",
+            "-x",
+            "200",
+            "-y",
+            "50",
+            "-c",
+            dir_a.to_str().unwrap(),
         ],
     );
-    tmux(&socket, &["split-window", "-t", "proj", "-c", dir_b.to_str().unwrap()]);
-    tmux(&socket, &["new-window", "-t", "proj", "-c", dir_a.to_str().unwrap()]);
+    tmux(
+        &socket,
+        &["split-window", "-t", "proj", "-c", dir_b.to_str().unwrap()],
+    );
+    tmux(
+        &socket,
+        &["new-window", "-t", "proj", "-c", dir_a.to_str().unwrap()],
+    );
 
     let tmux_handle = Tmux::default();
     save_all_sessions(&tmux_handle);
 
     let saved_file = state_dir.join("jelly/sessions/proj.json");
     assert!(saved_file.exists(), "save file was not written");
-    assert!(fs::read_to_string(&saved_file).unwrap().contains("\"proj\""));
+    assert!(fs::read_to_string(&saved_file)
+        .unwrap()
+        .contains("\"proj\""));
 
     // Tear the session down, then restore it from the save file.
     tmux(&socket, &["kill-session", "-t", "proj"]);
     assert!(
-        !tmux(&socket, &["has-session", "-t", "proj"]).status.success(),
+        !tmux(&socket, &["has-session", "-t", "proj"])
+            .status
+            .success(),
         "proj should be gone before restore"
     );
 
@@ -99,7 +117,14 @@ fn saves_and_restores_a_session() {
     // The restored panes should be back in their saved directories.
     let cwds = lines(tmux(
         &socket,
-        &["list-panes", "-s", "-t", "proj", "-F", "#{pane_current_path}"],
+        &[
+            "list-panes",
+            "-s",
+            "-t",
+            "proj",
+            "-F",
+            "#{pane_current_path}",
+        ],
     ));
     assert!(
         cwds.iter().any(|p| p.ends_with("/a")),

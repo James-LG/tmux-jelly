@@ -1,11 +1,11 @@
 use assert_cmd::Command;
+use jelly::configs::{
+    CloneRepoSwitchConfig, Config, PickerColorConfig, SearchDirectory, SessionSortOrderConfig,
+};
 use pretty_assertions::assert_eq;
 use ratatui::style::Color;
 use std::{fs, str::FromStr};
 use tempfile::tempdir;
-use jelly::configs::{
-    CloneRepoSwitchConfig, Config, PickerColorConfig, SearchDirectory, SessionSortOrderConfig,
-};
 
 #[test]
 fn jelly_fails_with_missing_config() -> anyhow::Result<()> {
@@ -16,7 +16,8 @@ fn jelly_fails_with_missing_config() -> anyhow::Result<()> {
 
     jelly.env("JELLY_CONFIG_FILE", file_path);
 
-    jelly.assert()
+    jelly
+        .assert()
         .failure()
         .code(1)
         .stderr(predicates::str::contains("Error"))
@@ -76,7 +77,8 @@ fn jelly_config() -> anyhow::Result<()> {
 
     let mut jelly = Command::cargo_bin("jelly")?;
 
-    jelly.env("JELLY_CONFIG_FILE", &config_file_path)
+    jelly
+        .env("JELLY_CONFIG_FILE", &config_file_path)
         .arg("config")
         .args([
             "--paths",
