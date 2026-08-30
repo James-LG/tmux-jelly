@@ -323,6 +323,12 @@ impl Tmux {
     }
 }
 
-fn is_in_tmux_session() -> bool {
-    std::env::var("TERM_PROGRAM").is_ok_and(|program| program == "tmux")
+/// Whether jelly is running inside a tmux client.
+///
+/// `TMUX` is the canonical marker and is set in every pane, popups included.
+/// `TERM_PROGRAM` is only set by tmux 3.2 and later, so it is kept as a
+/// fallback rather than relied on alone.
+pub fn is_in_tmux_session() -> bool {
+    std::env::var("TMUX").is_ok_and(|socket| !socket.is_empty())
+        || std::env::var("TERM_PROGRAM").is_ok_and(|program| program == "tmux")
 }

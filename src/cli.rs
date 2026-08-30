@@ -16,7 +16,7 @@ use crate::{
     picker::{Picker, Preview},
     repos::RepoProvider,
     session::{create_sessions, SessionContainer},
-    tmux::Tmux,
+    tmux::{is_in_tmux_session, Tmux},
     Result, TmsError,
 };
 use clap::{Args, Parser, Subcommand};
@@ -374,23 +374,53 @@ fn start_command(config: Config, tmux: &Tmux) -> Result<()> {
     Ok(())
 }
 
-fn switch_command(config: Config, tmux: &Tmux) -> Result<()> {
-    let sessions = tmux
-        .list_sessions("'#{?session_attached,,#{session_name}#,#{session_last_attached}}'")
-        .replace('\'', "")
-        .replace("\n\n", "\n");
-
-    let mut sessions: Vec<(&str, &str)> = sessions
+/// Turn raw `list-sessions` output into the list the switcher offers.
+///
+/// `raw` holds one `name,last_attached` line per session. `current` is the
+/// session this client is attached to, or empty when jelly is not running
+/// inside tmux — in which case nothing is hidden.
+fn switchable_sessions(
+    raw: &str,
+    current: &str,
+    sort_order: Option<&SessionSortOrderConfig>,
+) -> Vec<String> {
+    let mut sessions: Vec<(&str, &str)> = raw
         .trim()
         .split('\n')
-        .filter_map(|s| s.split_once(','))
+        // Split on the *last* comma: session names may contain one, while
+        // `session_last_attached` is a timestamp that never does.
+        .filter_map(|s| s.rsplit_once(','))
+        // Hide only the session this client is currently in. Filtering on
+        // `session_attached` would also hide sessions held by *other* clients,
+        // which are exactly the ones worth switching to.
+        .filter(|(name, _)| *name != current)
         .collect();
 
-    if let Some(SessionSortOrderConfig::LastAttached) = config.session_sort_order {
+    if let Some(SessionSortOrderConfig::LastAttached) = sort_order {
         sessions.sort_by(|a, b| b.1.cmp(a.1));
     }
 
-    let mut sessions: Vec<String> = sessions.into_iter().map(|s| s.0.to_string()).collect();
+    sessions.into_iter().map(|s| s.0.to_string()).collect()
+}
+
+fn switch_command(config: Config, tmux: &Tmux) -> Result<()> {
+    // With no client attached, `display-message -p '#S'` still reports some
+    // arbitrary session rather than nothing, so only trust it inside tmux.
+    let current_attached = if is_in_tmux_session() {
+        let mut current = tmux.display_message("'#S'");
+        current.retain(|x| x != '\'' && x != '\n');
+        current
+    } else {
+        String::new()
+    };
+
+    let raw = tmux
+        .list_sessions("'#{session_name}#,#{session_last_attached}'")
+        .replace('\'', "");
+
+    let mut sessions =
+        switchable_sessions(&raw, &current_attached, config.session_sort_order.as_ref());
+
     if let Some(true) = config.switch_filter_unknown {
         let configured = create_sessions(&config)?;
 
@@ -399,9 +429,6 @@ fn switch_command(config: Config, tmux: &Tmux) -> Result<()> {
             .filter(|session| configured.find_session(session).is_some())
             .collect::<Vec<String>>();
     }
-
-    let mut current_attached = tmux.display_message("'#S'");
-    current_attached.retain(|x| x != '\'' && x != '\n');
 
     let mut picker = Picker::new(
         &sessions,
@@ -970,4 +997,68 @@ fn open_session_completion_candidates() -> Vec<CompletionCandidate> {
 pub enum SubCommandGiven {
     Yes,
     No(Box<Config>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One `session_name,session_last_attached` line per session, as tmux
+    /// prints them — alphabetically, with an empty timestamp for a session
+    /// that has never been attached.
+    const RAW: &str = "alpha,1788101767\nbeta,1788101878\ngamma,";
+
+    #[test]
+    fn hides_the_session_this_client_is_in() {
+        let sessions = switchable_sessions(RAW, "beta", None);
+        assert_eq!(sessions, vec!["alpha", "gamma"]);
+    }
+
+    #[test]
+    fn keeps_sessions_held_by_other_clients() {
+        // The regression this guards: a session another client is attached to
+        // is still worth switching to, so it must survive the filter.
+        let sessions = switchable_sessions(RAW, "gamma", None);
+        assert!(sessions.contains(&"alpha".to_string()));
+        assert!(sessions.contains(&"beta".to_string()));
+    }
+
+    #[test]
+    fn hides_nothing_when_not_inside_tmux() {
+        let sessions = switchable_sessions(RAW, "", None);
+        assert_eq!(sessions, vec!["alpha", "beta", "gamma"]);
+    }
+
+    #[test]
+    fn sorts_by_last_attached_most_recent_first() {
+        let sessions = switchable_sessions(RAW, "", Some(&SessionSortOrderConfig::LastAttached));
+        // gamma has never been attached, so it sorts last.
+        assert_eq!(sessions, vec!["beta", "alpha", "gamma"]);
+    }
+
+    #[test]
+    fn keeps_tmux_ordering_when_sorting_alphabetically() {
+        let sessions = switchable_sessions(RAW, "", Some(&SessionSortOrderConfig::Alphabetical));
+        assert_eq!(sessions, vec!["alpha", "beta", "gamma"]);
+    }
+
+    #[test]
+    fn parses_session_names_containing_a_comma() {
+        let raw = "we,ird,1788101767\nalpha,1788101878";
+        assert_eq!(
+            switchable_sessions(raw, "", None),
+            vec!["we,ird", "alpha"],
+            "the name must survive intact, not be cut at its own comma"
+        );
+        assert_eq!(
+            switchable_sessions(raw, "we,ird", None),
+            vec!["alpha"],
+            "a comma-bearing current session must still be recognised"
+        );
+    }
+
+    #[test]
+    fn tolerates_empty_output() {
+        assert!(switchable_sessions("", "", None).is_empty());
+    }
 }
