@@ -1,8 +1,8 @@
 use std::{fs, path::PathBuf, process::Command};
 
+use jelly::configs::{Config, SearchDirectory, VcsProviders};
+use jelly::repos::{find_repos, LazyRepoProvider};
 use tempfile::tempdir;
-use tms::configs::{Config, SearchDirectory, VcsProviders};
-use tms::repos::{find_repos, LazyRepoProvider};
 
 fn config_searching(path: PathBuf, depth: usize) -> Config {
     Config {
